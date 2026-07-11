@@ -225,10 +225,14 @@
     }
     if (init.body) {
       try {
-        let x = null;
-        if (init.body instanceof URLSearchParams) x = Object.fromEntries(init.body.entries());
-        else if (typeof init.body === "string" && !init.body.startsWith("{")) x = Object.fromEntries(new URLSearchParams(init.body).entries());
-        if (x) mergeTokensFromBody(x);
+        const bodyStr = bodyToString(init.body);
+        if (bodyStr && !bodyStr.startsWith("{")) {
+          mergeTokensFromBody(Object.fromEntries(new URLSearchParams(bodyStr).entries()));
+          // 攔下真正的「移除粉絲」請求,存範本供日後靜默重放
+          if (typeof url === "string" && /remove.?follower/i.test((friendly || "") + " " + url + " " + bodyStr)) {
+            post({ type: "remove-template", template: { url: String(url), friendly: friendly || "", body: bodyStr } });
+          }
+        }
       } catch {}
     }
     const res = await origFetch.apply(this, args);
@@ -270,30 +274,65 @@
     return res;
   };
 
+  // 遞迴把物件裡的 *user*id / target 欄位換成新的 pk
+  function replaceUserId(obj, pk) {
+    if (Array.isArray(obj)) return obj.map((v) => replaceUserId(v, pk));
+    if (obj && typeof obj === "object") {
+      const out = {};
+      for (const k of Object.keys(obj)) {
+        out[k] = /user_?id|target|^id$/i.test(k) && (typeof obj[k] === "string" || typeof obj[k] === "number")
+          ? String(pk) : replaceUserId(obj[k], pk);
+      }
+      return out;
+    }
+    return obj;
+  }
+
   // ---- 直接移除粉絲(靜默,無分頁)-----------------------------------------
-  // 用登入 session 直接打 Instagram/Threads 的 remove_follower 端點。
-  async function removeFollowerApi(pk) {
+  //   有範本 → 重放真正的請求(最可靠);否則試 Instagram REST 端點。
+  async function removeFollowerApi(pk, template) {
     if (!isLoggedIn()) return { ok: false, error: "login-required" };
-    const csrf = getCookie("csrftoken") || "";
     try {
+      if (template && template.body) {
+        const p = new URLSearchParams(template.body);
+        try {
+          const vars = JSON.parse(p.get("variables") || "{}");
+          p.set("variables", JSON.stringify(replaceUserId(vars, pk)));
+        } catch {}
+        if (tokens.fb_dtsg) p.set("fb_dtsg", tokens.fb_dtsg);
+        if (tokens.jazoest) p.set("jazoest", tokens.jazoest);
+        if (tokens.lsd) p.set("lsd", tokens.lsd);
+        const res = await origFetch(template.url, {
+          method: "POST", credentials: "include",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            "X-FB-Friendly-Name": template.friendly || "",
+            "X-IG-App-ID": IG_APP_ID,
+            "X-FB-LSD": tokens.lsd || "",
+          },
+          body: p,
+        });
+        if (res.status === 429) post({ type: "ratelimited" });
+        const text = await res.text();
+        let j = {}; try { j = JSON.parse(text.replace(/^for \(;;\);/, "")); } catch {}
+        const ok = res.ok && !j.errors && (j.data != null || j.status === "ok");
+        return { ok, status: res.status, via: "template", body: text.slice(0, 160) };
+      }
+      // 後備:Instagram REST 端點
       const res = await origFetch(`/api/v1/friendships/remove_follower/${pk}/`, {
-        method: "POST",
-        credentials: "include",
+        method: "POST", credentials: "include",
         headers: {
-          "X-IG-App-ID": IG_APP_ID,
-          "X-CSRFToken": csrf,
-          "X-FB-LSD": (tokens && tokens.lsd) || "",
-          "X-Requested-With": "XMLHttpRequest",
+          "X-IG-App-ID": IG_APP_ID, "X-CSRFToken": getCookie("csrftoken") || "",
+          "X-FB-LSD": tokens.lsd || "", "X-Requested-With": "XMLHttpRequest",
           "content-type": "application/x-www-form-urlencoded",
         },
-        body: new URLSearchParams({ fb_dtsg: (tokens && tokens.fb_dtsg) || "" }),
+        body: new URLSearchParams({ fb_dtsg: tokens.fb_dtsg || "" }),
       });
-      const text = await res.text();
-      let j = {};
-      try { j = JSON.parse(text.replace(/^for \(;;\);/, "")); } catch {}
-      const ok = res.ok && (j.status === "ok" || !!j.friendship_status || res.status === 200);
       if (res.status === 429) post({ type: "ratelimited" });
-      return { ok, status: res.status, body: text.slice(0, 160) };
+      const text = await res.text();
+      let j = {}; try { j = JSON.parse(text.replace(/^for \(;;\);/, "")); } catch {}
+      const ok = res.ok && (j.status === "ok" || !!j.friendship_status);
+      return { ok, status: res.status, via: "rest", body: text.slice(0, 160) };
     } catch (e) {
       return { ok: false, error: String(e.message) };
     }
@@ -312,7 +351,7 @@
       post({ type: "about-response", requestId: d.requestId, result });
     } else if (d.type === "remove-follower") {
       let result = null;
-      try { result = await removeFollowerApi(d.pk); } catch (err) { result = { ok: false, error: String(err.message) }; }
+      try { result = await removeFollowerApi(d.pk, d.template); } catch (err) { result = { ok: false, error: String(err.message) }; }
       post({ type: "remove-response", requestId: d.requestId, result });
     } else if (d.type === "rescan") {
       scanTokensFromPage(); scanUsersFromPage();

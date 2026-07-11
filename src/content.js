@@ -13,6 +13,16 @@
   const { scoreProfile } = window.TC_SCORING;
   const T = window.TC_THREADS;
 
+  // 保存「移除粉絲」請求範本(工作分頁移除時攔到 → 之後主分頁可靜默重放)。
+  // 這個監聽在兩種模式都要跑,所以放在最前面。
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window) return;
+    const d = ev.data;
+    if (d && d.source === "tc-interceptor" && d.type === "remove-template" && d.template) {
+      try { chrome.storage?.local?.set({ tc_remove_tmpl: d.template }); } catch {}
+    }
+  });
+
   // 背景工作分頁模式:網址帶 #tc-remove → 在對方檔案頁執行移除、回報、不建面板
   if (location.hash.indexOf("tc-remove") !== -1) {
     (async () => {
@@ -564,17 +574,22 @@
       chrome.storage.onChanged.addListener(h);
     });
   }
+  const loadTemplate = () => new Promise((res) => {
+    try { chrome.storage.local.get("tc_remove_tmpl", (r) => res((r && r.tc_remove_tmpl) || null)); }
+    catch { res(null); }
+  });
   async function ensureVisibleAndRemove(username) {
-    // 1) 先試直接 API(靜默,無分頁)
+    // 1) 先試直接 API(靜默,無分頁);有攔到的請求範本時最可靠
     let pk = byUser.get(username)?.profile?.userId || null;
     if (!pk) { try { pk = await T.requestUserId(username); } catch {} }
     if (pk) {
       try {
-        const r = await T.requestRemove(pk);
+        const tmpl = await loadTemplate();
+        const r = await T.requestRemove(pk, tmpl);
         if (r && r.ok) return true;
       } catch {}
     }
-    // 2) 後備:開背景工作分頁到對方檔案頁移除
+    // 2) 後備:開背景工作分頁到對方檔案頁移除(順手攔下真正的移除請求,供之後靜默重放)
     const w = openWorker();
     if (!w) { setProgress("新分頁被瀏覽器擋下,請允許此站的彈出視窗後再試。"); return false; }
     const key = "tc_rm_" + username;

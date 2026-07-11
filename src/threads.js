@@ -335,8 +335,8 @@ async function requestAbout(userId) {
   const r = await _ask("get-about", { userId }, "about-response");
   return r ? r.result : null;
 }
-async function requestRemove(pk) {
-  const r = await _ask("remove-follower", { pk }, "remove-response");
+async function requestRemove(pk, template) {
+  const r = await _ask("remove-follower", { pk, template }, "remove-response");
   return r ? r.result : null;
 }
 
