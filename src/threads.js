@@ -407,8 +407,16 @@ function decodeJsonString(s) {
 // 3) 移除粉絲 — 透過官方 UI(在打開的粉絲彈窗中操作該列的「移除」)
 //    回傳 true=已送出移除,false=找不到或未確認
 // ---------------------------------------------------------------------------
+const tclog = (...a) => {
+  const msg = a.map((x) => (x && typeof x === "object" ? JSON.stringify(x) : String(x))).join(" ");
+  try { console.log("[TC]", msg); } catch {}
+  try { window.__tcOnLog && window.__tcOnLog(msg); } catch {}
+};
+
 async function removeFollower(username, { dryRun = false } = {}) {
+  tclog("removeFollower 開始:", username);
   const dialog = document.querySelector(SELECTORS.dialog);
+  tclog("粉絲彈窗存在?", !!dialog);
   if (!dialog) throw new Error("粉絲彈窗已關閉,無法移除。");
 
   // 定位該粉絲的列;若目前沒渲染,捲動整個彈窗把它找出來
@@ -416,21 +424,33 @@ async function removeFollower(username, { dryRun = false } = {}) {
   const findLink = () => Array.from(dialog.querySelectorAll(SELECTORS.rowLink))
     .find((a) => uRe.test(a.getAttribute("href") || ""));
   let link = findLink();
-  if (!link) link = await scrollToFindUser(dialog, findLink);
+  tclog("目前畫面有這一列?", !!link);
+  if (!link) { link = await scrollToFindUser(dialog, findLink); tclog("捲動後找到列?", !!link); }
   if (!link) return false; // 整份捲完仍找不到(可能已不是你的粉絲)
   try { link.scrollIntoView({ block: "center" }); } catch {}
-  await sleep(150);
+  await sleep(200);
 
   // 從連結往上找到「含更多(⋯)鈕」的列容器
   let row = link.parentElement;
   for (let up = 0; up < 8 && row && !moreButtonIn(row); up++) row = row.parentElement;
   const moreBtn = moreButtonIn(row || link.closest("div"));
+  tclog("找到「⋯更多」鈕?", !!moreBtn, moreBtn && (moreBtn.getAttribute("aria-label") || moreBtn.tagName));
   if (!moreBtn) return false;
   if (dryRun) return true;
 
-  // 1) 開啟該列的更多選單
+  // 1) 開啟該列的更多選單;若沒彈出,換目標再點一次
   realClick(moreBtn);
-  await sleep(450);
+  await sleep(500);
+  let menuItems = [...document.querySelectorAll('[role="menuitem"]')];
+  tclog("點更多後 menuitem 數量:", menuItems.length, menuItems.map((m) => (m.innerText || "").trim()));
+  if (!menuItems.length) {
+    const alt = moreBtn.closest('[role="button"]') || moreBtn.parentElement || moreBtn.querySelector("svg") || moreBtn;
+    tclog("選單沒開,改點替代目標:", alt && alt.tagName);
+    realClick(alt);
+    await sleep(500);
+    menuItems = [...document.querySelectorAll('[role="menuitem"]')];
+    tclog("重試後 menuitem 數量:", menuItems.length, menuItems.map((m) => (m.innerText || "").trim()));
+  }
 
   // 2) 選單中的「移除粉絲」(role=menuitem)
   const item = findByText(
@@ -438,9 +458,10 @@ async function removeFollower(username, { dryRun = false } = {}) {
     '[role="menuitem"], [role="button"], button, a',
     ["移除粉絲", "移除追蹤者", "Remove follower", "移除", "Remove"]
   );
+  tclog("找到「移除粉絲」項?", !!item, item && (item.innerText || "").trim());
   if (!item) { document.body.click(); return false; }
   realClick(item);
-  await sleep(450);
+  await sleep(500);
 
   // 3) 確認對話框的「移除」
   const confirmBtn = findByText(
@@ -448,8 +469,71 @@ async function removeFollower(username, { dryRun = false } = {}) {
     'button, [role="button"]',
     ["移除", "Remove", "確認", "Confirm"]
   );
-  if (confirmBtn) { realClick(confirmBtn); await sleep(350); }
+  tclog("找到確認鈕?", !!confirmBtn, confirmBtn && (confirmBtn.innerText || "").trim());
+  if (confirmBtn) { realClick(confirmBtn); await sleep(400); }
+  tclog("removeFollower 完成:", username);
   return true;
+}
+
+// 在「對方個人檔案頁」移除粉絲:點頁面上的「⋯更多」→「移除粉絲」→ 確認。
+// 用於背景工作分頁(不需捲動粉絲清單、不影響主分頁)。
+async function removeViaProfile() {
+  tclog("removeViaProfile 開始:", location.pathname);
+  // 等頁面把「更多」鈕渲染出來
+  let candidates = [];
+  for (let i = 0; i < 40; i++) {
+    candidates = profileMoreCandidates();
+    if (candidates.length) break;
+    await sleep(300);
+  }
+  tclog("找到候選「⋯」鈕數量:", candidates.length);
+  if (!candidates.length) return false;
+
+  // 逐一點候選 ⋯,直到某個選單裡有「移除粉絲」
+  for (const btn of candidates) {
+    realClick(btn);
+    await sleep(500);
+    const item = findByText(
+      [...document.querySelectorAll('[role="menu"], [role="dialog"]'), document.body],
+      '[role="menuitem"], [role="button"], button, a',
+      ["移除粉絲", "移除追蹤者", "Remove follower"]
+    );
+    if (item) {
+      tclog("找到「移除粉絲」,點下");
+      realClick(item);
+      await sleep(500);
+      const confirm = findByText(
+        [...document.querySelectorAll('[role="dialog"]')],
+        'button, [role="button"]',
+        ["移除", "Remove", "確認", "Confirm"]
+      );
+      if (confirm) { realClick(confirm); await sleep(500); }
+      tclog("已送出移除");
+      return true;
+    }
+    // 這個選單沒有 → 關掉再試下一個
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await sleep(200);
+  }
+  tclog("所有選單都沒有「移除粉絲」(可能對方沒追蹤你)");
+  return false;
+}
+
+// 頁面上所有「⋯更多」觸發鈕(個人檔案頭部 + 貼文都可能有;個人檔案的通常在最前)
+function profileMoreCandidates() {
+  const set = new Set();
+  document.querySelectorAll('[aria-label="更多"], [aria-label="More"]').forEach((el) => {
+    set.add(el.closest('[role="button"], button') || el);
+  });
+  for (const svg of document.querySelectorAll("svg")) {
+    const al = svg.getAttribute("aria-label");
+    const title = svg.querySelector("title")?.textContent;
+    if (al === "更多" || al === "More" || title === "更多" || title === "More") {
+      const b = svg.closest('[role="button"], button, div');
+      if (b) set.add(b);
+    }
+  }
+  return [...set];
 }
 
 // 從頭捲動彈窗,直到目標粉絲的列被渲染出來(虛擬捲動下才點得到)
@@ -512,6 +596,7 @@ window.TC_THREADS = {
   requestUserId,
   requestAbout,
   removeFollower,
+  removeViaProfile,
   getAvatar: (u) => avatarByUser.get(u) || null,
   // null=未知;true/false=是否預設頭貼(掃描結束校正用)
   avatarDefaultFor: (u) => { const a = avatarByUser.get(u); return a == null ? null : isDefaultAvatar(a); },

@@ -13,6 +13,18 @@
   const { scoreProfile } = window.TC_SCORING;
   const T = window.TC_THREADS;
 
+  // 背景工作分頁模式:網址帶 #tc-remove → 在對方檔案頁執行移除、回報、不建面板
+  if (location.hash.indexOf("tc-remove") !== -1) {
+    (async () => {
+      const m = location.pathname.match(/^\/@([\w.]+)/);
+      const username = m ? m[1] : "";
+      let ok = false, err = "";
+      try { ok = await T.removeViaProfile(); } catch (e) { err = String(e.message); }
+      try { chrome.storage?.local?.set({ ["tc_rm_" + username]: { ok, err, ts: Date.now() } }); } catch {}
+    })();
+    return; // 不建面板
+  }
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // 速度預設:並發數 / 每次查詢後延遲 / 捲動間隔。極速 = 開到滿,靠 429 退讓保護。
@@ -522,23 +534,47 @@
 
   // ---- 移除 ----------------------------------------------------------------
   async function removeOne(username, el) {
-    setProgress(`移除 @${username} 中…(捲動尋找該列)`);
+    setProgress(`移除 @${username} 中…(開分頁到對方檔案)`);
     try {
       const ok = await ensureVisibleAndRemove(username);
       markRemoved(el, ok);
-      setProgress(ok ? `已移除 @${username} ✅` : `找不到 @${username} 的列/選單,未移除(請確認粉絲彈窗開著)`);
+      setProgress(ok ? `已移除 @${username} ✅` : `@${username} 未移除(對方可能沒追蹤你,或頁面載入超時)`);
     } catch (e) {
       setProgress("移除失敗:" + e.message);
+    } finally {
+      closeWorker();
     }
   }
-  async function ensureVisibleAndRemove(username) {
-    const dialog = document.querySelector(T.SELECTORS.dialog);
-    if (!dialog) { setProgress("請先打開你自己的「粉絲」清單彈窗,再移除。"); return false; }
-    // removeFollower 內部會自行捲動尋找該列;失敗再重試一次
-    if (await T.removeFollower(username)) return true;
-    await sleep(400);
-    return await T.removeFollower(username);
+  // 用背景工作分頁到對方個人檔案頁移除(重複使用同一分頁,批次不會被彈窗攔截)
+  let workerTab = null;
+  function openWorker() {
+    if (!workerTab || workerTab.closed) workerTab = window.open("about:blank", "tcRemoveWorker");
+    return workerTab;
   }
+  function waitStorage(key, timeout) {
+    return new Promise((resolve) => {
+      if (!chrome?.storage?.local) { resolve(null); return; }
+      chrome.storage.local.remove(key);
+      const t = setTimeout(() => { try { chrome.storage.onChanged.removeListener(h); } catch {} resolve(null); }, timeout);
+      const h = (changes, area) => {
+        if (area === "local" && changes[key] && changes[key].newValue) {
+          clearTimeout(t); chrome.storage.onChanged.removeListener(h); resolve(changes[key].newValue);
+        }
+      };
+      chrome.storage.onChanged.addListener(h);
+    });
+  }
+  async function ensureVisibleAndRemove(username) {
+    const w = openWorker();
+    if (!w) { setProgress("新分頁被瀏覽器擋下,請允許此站的彈出視窗後再試。"); return false; }
+    const key = "tc_rm_" + username;
+    const done = waitStorage(key, 25000);
+    try { w.location.href = "https://www.threads.com/@" + username + "#tc-remove"; }
+    catch { setProgress("無法開啟工作分頁。"); return false; }
+    const r = await done;
+    return !!(r && r.ok);
+  }
+  function closeWorker() { try { if (workerTab && !workerTab.closed) workerTab.close(); } catch {} workerTab = null; }
   function markRemoved(el, ok) {
     el.classList.toggle("tc-removed", ok);
     el.classList.toggle("tc-failed", !ok);
@@ -570,6 +606,7 @@
       try { markRemoved(el, await ensureVisibleAndRemove(username)); } catch { markRemoved(el, false); }
       await sleep(REMOVE_MS);
     }
+    closeWorker();
     $("#tc-stop").disabled = true;
     setProgress(state.aborted ? "已停止移除。" : `移除完成 ✅(共處理 ${done} 位)`);
   }
