@@ -412,48 +412,77 @@ async function removeFollower(username, { dryRun = false } = {}) {
   if (!dialog) throw new Error("粉絲彈窗已關閉,無法移除。");
 
   // 定位該粉絲的列
+  const uRe = new RegExp("^/@" + username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[/?]|$)", "i");
   const link = Array.from(dialog.querySelectorAll(SELECTORS.rowLink))
-    .find((a) => (a.getAttribute("href") || "").startsWith(`/@${username}`));
-  if (!link) {
-    // 可能還沒捲到;讓呼叫端負責先捲到位
-    return false;
-  }
-  const row = link.closest('[role="button"], li, div');
-  if (!row) return false;
+    .find((a) => uRe.test(a.getAttribute("href") || ""));
+  if (!link) return false; // 還沒捲到;呼叫端負責捲到位再試
 
+  // 從連結往上找到「含更多(⋯)鈕」的列容器
+  let row = link.parentElement;
+  for (let up = 0; up < 8 && row && !moreButtonIn(row); up++) row = row.parentElement;
+  const moreBtn = moreButtonIn(row || link.closest("div"));
+  if (!moreBtn) return false;
   if (dryRun) return true;
 
-  // 找該列的「移除」按鈕。Threads 粉絲列上通常直接有「移除」文字按鈕,
-  // 或需先點三點選單。兩種都試。
-  const btn = findButtonByText(row, ["移除", "Remove"]);
-  if (btn) {
-    btn.click();
-  } else {
-    const menu = findButtonByText(row, ["更多", "More", "⋯"]) ||
-                 row.querySelector('svg[aria-label*="More"], svg[aria-label*="更多"]')?.closest("div,button");
-    if (!menu) return false;
-    menu.click();
-    await sleep(400);
-    const removeItem = findButtonByText(document.querySelector(SELECTORS.dialog) || document, ["移除", "Remove"]);
-    if (!removeItem) return false;
-    removeItem.click();
-  }
+  // 1) 開啟該列的更多選單
+  realClick(moreBtn);
+  await sleep(450);
 
-  // 確認對話框
-  await sleep(400);
-  const confirm = findButtonByText(document, ["移除", "Remove", "確認", "Confirm"]);
-  if (confirm) confirm.click();
-  await sleep(300);
+  // 2) 選單中的「移除粉絲」(role=menuitem)
+  const item = findByText(
+    [...document.querySelectorAll('[role="menu"], [role="dialog"]'), document.body],
+    '[role="menuitem"], [role="button"], button, a',
+    ["移除粉絲", "移除追蹤者", "Remove follower", "移除", "Remove"]
+  );
+  if (!item) { document.body.click(); return false; }
+  realClick(item);
+  await sleep(450);
+
+  // 3) 確認對話框的「移除」
+  const confirmBtn = findByText(
+    [...document.querySelectorAll('[role="dialog"]')],
+    'button, [role="button"]',
+    ["移除", "Remove", "確認", "Confirm"]
+  );
+  if (confirmBtn) { realClick(confirmBtn); await sleep(350); }
   return true;
 }
 
-function findButtonByText(root, texts) {
-  const candidates = root.querySelectorAll('[role="button"], button, a');
-  for (const el of candidates) {
-    const t = (el.innerText || el.textContent || "").trim();
-    if (texts.some((x) => t === x || t === x + "粉絲" || t === "移除粉絲")) return el;
+// 該容器內的「更多 ⋯」觸發鈕(aria-label 或 svg <title> = 更多/More)
+function moreButtonIn(root) {
+  if (!root) return null;
+  const labelled = root.querySelector('[aria-label="更多"], [aria-label="More"], [aria-label="더 보기"], [aria-label="その他"]');
+  if (labelled) return labelled.closest('[role="button"], button') || labelled;
+  for (const svg of root.querySelectorAll("svg")) {
+    const al = svg.getAttribute("aria-label");
+    const title = svg.querySelector("title")?.textContent;
+    if (al === "更多" || al === "More" || title === "更多" || title === "More") {
+      return svg.closest('[role="button"], button, div');
+    }
   }
   return null;
+}
+
+// 在若干範圍內,依 selector + 文字(相等或開頭)找可點元素
+function findByText(roots, selector, texts) {
+  for (const root of roots) {
+    if (!root) continue;
+    for (const el of root.querySelectorAll(selector)) {
+      const t = (el.innerText || el.textContent || "").trim();
+      if (texts.some((x) => t === x || t.startsWith(x))) return el;
+    }
+  }
+  return null;
+}
+
+// 對 Meta 的 React 元件用完整事件序列點擊,比單純 .click() 可靠
+function realClick(el) {
+  const o = { bubbles: true, cancelable: true, view: window };
+  try { el.dispatchEvent(new PointerEvent("pointerdown", o)); } catch {}
+  el.dispatchEvent(new MouseEvent("mousedown", o));
+  try { el.dispatchEvent(new PointerEvent("pointerup", o)); } catch {}
+  el.dispatchEvent(new MouseEvent("mouseup", o));
+  el.dispatchEvent(new MouseEvent("click", o));
 }
 
 window.TC_THREADS = {
