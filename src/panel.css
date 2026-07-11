@@ -1,0 +1,102 @@
+#tc-panel {
+  position: fixed; top: 80px; right: 20px; z-index: 2147483647;
+  width: 340px; max-height: 80vh; display: flex; flex-direction: column;
+  background: #16181c; color: #e7e9ea; border: 1px solid #2f3336;
+  border-radius: 14px; box-shadow: 0 8px 32px rgba(0,0,0,.5);
+  font: 13px/1.45 -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  overflow: hidden;
+}
+#tc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; background: #1d1f23; cursor: move; font-weight: 600;
+  border-bottom: 1px solid #2f3336;
+}
+#tc-head button { background: none; border: none; color: #8b98a5; font-size: 16px; cursor: pointer; }
+#tc-body { padding: 12px 14px; overflow-y: auto; }
+#tc-panel.tc-collapsed #tc-body { display: none; }
+
+.tc-note { color: #8b98a5; margin-bottom: 8px; }
+.tc-dim { font-size: 11px; margin-top: 8px; }
+.tc-config { margin-bottom: 8px; font-size: 11px; color: #8b98a5; }
+.tc-config input {
+  width: 100%; margin-top: 4px; padding: 5px 8px; box-sizing: border-box;
+  background: #0c0d0f; border: 1px solid #2f3336; border-radius: 6px; color: #e7e9ea;
+}
+.tc-docid-status { margin-bottom: 6px; color: #8b98a5; }
+.tc-docid-status b { color: #d4a017; }
+.tc-docid-status.tc-ok b { color: #00ba7c; }
+.tc-docid-status.tc-warn-text b { color: #f4212e; }
+.tc-docid-status code { color: #1d9bf0; background: #0c0d0f; padding: 1px 4px; border-radius: 4px; }
+.tc-mode { display: flex; align-items: center; gap: 6px; margin: 8px 0 2px; font-size: 12px; color: #8b98a5; }
+.tc-mode label { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.tc-spacer { flex: 1; }
+#tc-speed { background: #0c0d0f; color: #e7e9ea; border: 1px solid #2f3336; border-radius: 6px; padding: 2px 4px; }
+.tc-num { color: #71767b; font-size: 11px; min-width: 20px; text-align: right; }
+.tc-actions { display: flex; gap: 8px; margin: 10px 0; }
+.tc-actions button {
+  flex: 1; padding: 8px; border: none; border-radius: 8px; cursor: pointer;
+  font-weight: 600; color: #fff; background: #333;
+}
+.tc-primary { background: #1d9bf0 !important; }
+.tc-danger  { background: #c0392b !important; }
+.tc-warn    { background: #b8860b !important; }
+.tc-actions button:disabled { opacity: .4; cursor: not-allowed; }
+
+#tc-progress { font-size: 12px; color: #8b98a5; min-height: 16px; margin: 6px 0; }
+#tc-summary { font-size: 12px; margin: 6px 0 10px; }
+#tc-summary b { color: #fff; }
+
+#tc-filters { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 10px; }
+.tc-chip {
+  background: #0c0d0f; color: #8b98a5; border: 1px solid #2f3336;
+  border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+}
+.tc-chip b { color: #e7e9ea; }
+.tc-chip:hover { border-color: #536471; }
+.tc-chip-on { background: #1d9bf0; color: #fff; border-color: #1d9bf0; }
+.tc-chip-on b { color: #fff; }
+
+#tc-list { display: flex; flex-direction: column; gap: 6px; }
+.tc-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px;
+  background: #0c0d0f; border-radius: 8px; border-left: 3px solid #333;
+}
+.tc-row.tc-red    { border-left-color: #f4212e; }
+.tc-row.tc-yellow { border-left-color: #d4a017; }
+.tc-row.tc-green  { border-left-color: #00ba7c; }
+.tc-row.tc-removed { opacity: .4; text-decoration: line-through; }
+.tc-row.tc-failed { outline: 1px solid #f4212e; }
+
+.tc-pick { margin-top: 3px; }
+.tc-nopick { width: 13px; display: inline-block; }
+.tc-badge { font-weight: 700; white-space: nowrap; }
+.tc-info { flex: 1; min-width: 0; }
+.tc-user { color: #1d9bf0; text-decoration: none; font-weight: 600; }
+.tc-meta { color: #8b98a5; font-size: 11px; }
+.tc-reasons { color: #71767b; font-size: 11px; margin-top: 2px; }
+.tc-remove-one {
+  background: none; border: 1px solid #2f3336; color: #8b98a5;
+  border-radius: 6px; cursor: pointer; padding: 2px 7px; align-self: center;
+}
+.tc-remove-one:hover { border-color: #f4212e; color: #f4212e; }
+
+/* 注入到 Threads 每列粉絲的內嵌徽章 + 移除鈕 */
+.tc-inline {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;
+  flex-shrink: 0; vertical-align: middle;
+  font: 600 12px/1 -apple-system, "PingFang TC", sans-serif;
+}
+.tc-inline-badge {
+  padding: 3px 7px; border-radius: 999px; color: #fff; white-space: nowrap;
+  background: #536471;
+}
+.tc-inline-red    .tc-inline-badge { background: #f4212e; }
+.tc-inline-yellow .tc-inline-badge { background: #b8860b; }
+.tc-inline-green  .tc-inline-badge { background: #00795c; }
+.tc-inline-x {
+  border: none; border-radius: 999px; cursor: pointer; color: #fff;
+  background: #f4212e; width: 22px; height: 22px; line-height: 1; font-size: 12px;
+}
+.tc-inline-x:hover { filter: brightness(1.15); }
+.tc-inline-done .tc-inline-x { background: #00795c; }
+.tc-inline-fail .tc-inline-x { background: #8b0000; }
