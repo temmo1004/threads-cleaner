@@ -335,6 +335,10 @@ async function requestAbout(userId) {
   const r = await _ask("get-about", { userId }, "about-response");
   return r ? r.result : null;
 }
+async function requestRemove(pk) {
+  const r = await _ask("remove-follower", { pk }, "remove-response");
+  return r ? r.result : null;
+}
 
 function parseProfileHtml(html, out) {
   // (1) 內嵌 JSON 欄位最可靠
@@ -595,6 +599,7 @@ window.TC_THREADS = {
   enrichFollower,
   requestUserId,
   requestAbout,
+  requestRemove,
   removeFollower,
   removeViaProfile,
   getAvatar: (u) => avatarByUser.get(u) || null,

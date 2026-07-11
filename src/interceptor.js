@@ -28,6 +28,10 @@
   window.__tcUserIdMap = userIdMap;
 
   const post = (msg) => window.postMessage({ source: "tc-interceptor", ...msg }, window.location.origin);
+  const getCookie = (name) => {
+    const m = document.cookie.match(new RegExp("(?:^|; )" + name + "=([^;]*)"));
+    return m ? decodeURIComponent(m[1]) : null;
+  };
 
   // ---- session token --------------------------------------------------------
   function isLoggedIn() {
@@ -266,6 +270,35 @@
     return res;
   };
 
+  // ---- 直接移除粉絲(靜默,無分頁)-----------------------------------------
+  // 用登入 session 直接打 Instagram/Threads 的 remove_follower 端點。
+  async function removeFollowerApi(pk) {
+    if (!isLoggedIn()) return { ok: false, error: "login-required" };
+    const csrf = getCookie("csrftoken") || "";
+    try {
+      const res = await origFetch(`/api/v1/friendships/remove_follower/${pk}/`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "X-IG-App-ID": IG_APP_ID,
+          "X-CSRFToken": csrf,
+          "X-FB-LSD": (tokens && tokens.lsd) || "",
+          "X-Requested-With": "XMLHttpRequest",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ fb_dtsg: (tokens && tokens.fb_dtsg) || "" }),
+      });
+      const text = await res.text();
+      let j = {};
+      try { j = JSON.parse(text.replace(/^for \(;;\);/, "")); } catch {}
+      const ok = res.ok && (j.status === "ok" || !!j.friendship_status || res.status === 200);
+      if (res.status === 429) post({ type: "ratelimited" });
+      return { ok, status: res.status, body: text.slice(0, 160) };
+    } catch (e) {
+      return { ok: false, error: String(e.message) };
+    }
+  }
+
   // ---- 與 content script 的訊息 API ----------------------------------------
   window.addEventListener("message", async (e) => {
     if (e.source !== window) return;
@@ -277,6 +310,10 @@
       let result = null;
       try { result = await fetchAbout(d.userId); } catch (err) { result = { _error: String(err.message) }; }
       post({ type: "about-response", requestId: d.requestId, result });
+    } else if (d.type === "remove-follower") {
+      let result = null;
+      try { result = await removeFollowerApi(d.pk); } catch (err) { result = { ok: false, error: String(err.message) }; }
+      post({ type: "remove-response", requestId: d.requestId, result });
     } else if (d.type === "rescan") {
       scanTokensFromPage(); scanUsersFromPage();
     }

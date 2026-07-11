@@ -565,6 +565,16 @@
     });
   }
   async function ensureVisibleAndRemove(username) {
+    // 1) 先試直接 API(靜默,無分頁)
+    let pk = byUser.get(username)?.profile?.userId || null;
+    if (!pk) { try { pk = await T.requestUserId(username); } catch {} }
+    if (pk) {
+      try {
+        const r = await T.requestRemove(pk);
+        if (r && r.ok) return true;
+      } catch {}
+    }
+    // 2) 後備:開背景工作分頁到對方檔案頁移除
     const w = openWorker();
     if (!w) { setProgress("新分頁被瀏覽器擋下,請允許此站的彈出視窗後再試。"); return false; }
     const key = "tc_rm_" + username;
