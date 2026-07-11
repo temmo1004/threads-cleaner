@@ -411,11 +411,15 @@ async function removeFollower(username, { dryRun = false } = {}) {
   const dialog = document.querySelector(SELECTORS.dialog);
   if (!dialog) throw new Error("粉絲彈窗已關閉,無法移除。");
 
-  // 定位該粉絲的列
+  // 定位該粉絲的列;若目前沒渲染,捲動整個彈窗把它找出來
   const uRe = new RegExp("^/@" + username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?:[/?]|$)", "i");
-  const link = Array.from(dialog.querySelectorAll(SELECTORS.rowLink))
+  const findLink = () => Array.from(dialog.querySelectorAll(SELECTORS.rowLink))
     .find((a) => uRe.test(a.getAttribute("href") || ""));
-  if (!link) return false; // 還沒捲到;呼叫端負責捲到位再試
+  let link = findLink();
+  if (!link) link = await scrollToFindUser(dialog, findLink);
+  if (!link) return false; // 整份捲完仍找不到(可能已不是你的粉絲)
+  try { link.scrollIntoView({ block: "center" }); } catch {}
+  await sleep(150);
 
   // 從連結往上找到「含更多(⋯)鈕」的列容器
   let row = link.parentElement;
@@ -446,6 +450,22 @@ async function removeFollower(username, { dryRun = false } = {}) {
   );
   if (confirmBtn) { realClick(confirmBtn); await sleep(350); }
   return true;
+}
+
+// 從頭捲動彈窗,直到目標粉絲的列被渲染出來(虛擬捲動下才點得到)
+async function scrollToFindUser(dialog, findLink) {
+  const scroller = findScrollable(dialog) || dialog;
+  scroller.scrollTop = 0;
+  await sleep(300);
+  for (let i = 0; i < 150; i++) {
+    const link = findLink();
+    if (link) return link;
+    const before = scroller.scrollTop;
+    scroller.scrollTop = Math.min(scroller.scrollHeight, before + scroller.clientHeight * 0.8);
+    await sleep(300);
+    if (scroller.scrollTop === before) { const l = findLink(); if (l) return l; break; } // 到底
+  }
+  return null;
 }
 
 // 該容器內的「更多 ⋯」觸發鈕(aria-label 或 svg <title> = 更多/More)
